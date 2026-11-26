@@ -843,7 +843,7 @@ globalThis.notDiceOpenDamageDialog = async ({
     }
 
     const speaker = actualItem?.actor ? ChatMessage.getSpeaker({ actor: actualItem.actor }) : ChatMessage.implementation.getSpeaker();
-    const activeMastery = actualItem ? (globalThis.notDiceMasteries?.getActiveMastery(actualItem) || null) : null;
+    const activeMastery = actualItem ? (globalThis.notDiceMasteries?.getActiveMastery(actualItem, actualItem.actor) || null) : null;
     const isMasteryDisabled = !!(isCleaveAttack || isNickAttack || masteryAlreadyUsed);
     const damageTypeLabels = CONFIG.DND5E?.damageTypes ?? {};
     const rowFaces = [4, 6, 8, 10, 12, 20];
@@ -2276,7 +2276,7 @@ Hooks.once("ready", () => {
             }
 
             // --- Detect Mastery ---
-            const activeMastery = globalThis.notDiceMasteries?.getActiveMastery(item, actor) || null;
+            const activeMastery = globalThis.notDiceMasteries?.getActiveMastery(item, item?.actor || actor) || null;
 
             // --- Detect Guiding Bolt / Saeta Guía ---
             let isGuidingBolt = false;
@@ -2388,6 +2388,16 @@ Hooks.once("ready", () => {
             };
 
             const targets = resolveTargets();
+            const isAttackRollContext = rollConfig.subject?.type === "attack";
+            const isSimultaneousRollDisabled = !game.settings.get("not-dice", "enableSimultaneousRoll");
+            let attackBonusForMinDie = null;
+            if (isAttackRollContext && isSimultaneousRollDisabled) {
+                const rawToHit = String(item?.labels?.toHit ?? "").replace(/\s+/g, "");
+                const parsedToHit = Number.parseInt(rawToHit, 10);
+                if (!Number.isNaN(parsedToHit)) {
+                    attackBonusForMinDie = parsedToHit;
+                }
+            }
             let targetHtml = "";
 
             if (targets.length > 0) {
@@ -2417,6 +2427,14 @@ Hooks.once("ready", () => {
                     const dv = getLabels(traits.dv?.value);
                     const rawAc = t.actor?.system?.attributes?.ac?.value;
                     const ac = typeof rawAc === "number" ? rawAc : (Number(rawAc) || undefined);
+                    let minDieBadgeHtml = "";
+                    if (ac !== undefined && Number.isFinite(ac) && attackBonusForMinDie !== null) {
+                        const rawMinDie = ac - attackBonusForMinDie + 1;
+                        const clampedMinDie = Math.min(20, Math.max(2, rawMinDie));
+                        const minDieLabel = rawMinDie > 20 ? "20 (Crít.)" : `${clampedMinDie}`;
+                        const bonusSign = attackBonusForMinDie >= 0 ? "+" : "";
+                        minDieBadgeHtml = `<span style="font-size:0.9em; font-weight:bold; background:rgba(26,115,232,0.15); color:#4fc3f7; padding:2px 6px; border-radius:4px; border:1px solid rgba(26,115,232,0.35); box-shadow:0 1px 1px rgba(0,0,0,0.1);" title="Dado mínimo necesario para superar la CA (${ac}) con ataque ${bonusSign}${attackBonusForMinDie}"><i class="fas fa-dice-d20"></i> Dado mín: ${minDieLabel}</span>`;
+                    }
                     const tokenImg = t.document?.texture?.src || t.actor?.img || "";
 
                     let borderStyle = "border: 1px solid var(--color-border-light-2, #ddd);";
@@ -2453,7 +2471,7 @@ Hooks.once("ready", () => {
                             ${tokenImgHtml}
                             <div style="display:flex; flex-direction:column; gap:4px; min-width:0; flex:1;">
                                 <span style="font-weight:bold; font-size:1.1em; color:inherit; line-height:1.1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${t.name}">${t.name}</span>
-                                ${ac !== undefined ? `<div><span style="font-size:1em; font-weight:bold; background:rgba(128,128,128,0.2); color:inherit; padding:2px 6px; border-radius:4px; border:1px solid var(--color-border-light-2, #ccc); box-shadow:0 1px 1px rgba(0,0,0,0.1);" title="Clase de Armadura">CA ${ac}</span></div>` : ""}
+                                ${ac !== undefined ? `<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;"><span style="font-size:1em; font-weight:bold; background:rgba(128,128,128,0.2); color:inherit; padding:2px 6px; border-radius:4px; border:1px solid var(--color-border-light-2, #ccc); box-shadow:0 1px 1px rgba(0,0,0,0.1);" title="Clase de Armadura">CA ${ac}</span>${minDieBadgeHtml}</div>` : ""}
                             </div>
                         </div>
                         ${badges.length > 0 ? `
@@ -3536,6 +3554,15 @@ Hooks.once("ready", () => {
                     }
 
                     if (damageSummaryLines.length > 0) {
+                        if (isAttackAct && typeof notDicePlayAnimaterOnDamage === "function") {
+                            await notDicePlayAnimaterOnDamage({
+                                item,
+                                attackerToken,
+                                attackerActor,
+                                targets: targetsLocal,
+                                attackRollMessageId
+                            });
+                        }
                         const gmWhisper = game.users.filter(u => u.isGM).map(u => u.id);
                         ChatMessage.create({
                             style: CONST.CHAT_MESSAGE_STYLES.OTHER,
@@ -3901,10 +3928,13 @@ Hooks.once("ready", () => {
                     applyFullDialogTheme(attackRollState.mode !== "normal" ? attackRollState.mode : attackAdvantageEval.mode);
                 };
 
+                let isApplyingManualAttackMode = false;
                 const applyManualAttackMode = async (mode) => {
+                    if (isApplyingManualAttackMode) return;
                     if (!attackRollState || !attackRollBoxNode) return;
                     setAttackButtonsDisabled(true);
                     try {
+                        isApplyingManualAttackMode = true;
                         const targetMode = (attackRollState.mode === mode) ? "normal" : mode;
                         let extraD20 = attackRollState.extraD20;
                         if (targetMode !== "normal" && extraD20 == null) {
@@ -3958,6 +3988,7 @@ Hooks.once("ready", () => {
                     } catch (err) {
                         (globalThis.notDiceLogger || console).error("Error applying manual advantage/disadvantage", err);
                     } finally {
+                        isApplyingManualAttackMode = false;
                         setAttackButtonsDisabled(false);
                     }
                 };
@@ -4907,7 +4938,7 @@ Hooks.once("ready", () => {
                     );
                     const isOffhandWithoutStyle = isNickAttack && !hasTwoWeaponStyle;
 
-                    const activeMastery = globalThis.notDiceMasteries?.getActiveMastery(item, actor) || null;
+                    const activeMastery = globalThis.notDiceMasteries?.getActiveMastery(item, item?.actor || actor) || null;
                     let masteryAlreadyUsed = false;
                     if (activeMastery && actor) {
                         let flagKey = "";
@@ -5117,6 +5148,7 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
         const host = html.querySelector(".message-content") || html;
         const btnDiv = document.createElement("div");
         btnDiv.className = "not-dice-chat-attack-mode";
+        btnDiv.dataset.notDiceBound = "1";
         btnDiv.style.cssText = "display:flex; gap:6px; margin-top:6px; padding:6px 4px 2px; border-top:1px solid rgba(128,128,128,0.25);";
         btnDiv.innerHTML = `
             <button type="button" class="not-dice-chat-disadvantage" style="flex:1; padding:5px 8px; border:1px solid rgba(197,34,31,0.4); border-radius:6px; background:rgba(197,34,31,0.1); color:#ff5252; cursor:pointer; font-size:0.85em; font-weight:bold;">
@@ -5145,6 +5177,11 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
 });
 
 const notDiceApplyChatAttackMode = async (message, mode) => {
+    const lockKey = message?.id || message?.getFlag?.("not-dice", "itemUuid") || "default";
+    globalThis._notDiceChatAttackModeLocks = globalThis._notDiceChatAttackModeLocks || new Set();
+    if (globalThis._notDiceChatAttackModeLocks.has(lockKey)) return;
+    globalThis._notDiceChatAttackModeLocks.add(lockKey);
+    try {
     const itemUuid = message.getFlag("not-dice", "itemUuid");
     const handlers = globalThis._notDiceAttackModeHandlers || {};
     const messageHandler = message?.id ? handlers[`msg:${message.id}`] : null;
@@ -5178,6 +5215,9 @@ const notDiceApplyChatAttackMode = async (message, mode) => {
     });
 
     ui.notifications?.info(`Not Dice | Solicitud de ${mode === "advantage" ? "Ventaja" : "Desventaja"} enviada al GM.`);
+    } finally {
+        globalThis._notDiceChatAttackModeLocks?.delete(lockKey);
+    }
 };
 
 Hooks.on("renderChatMessage", (message, html, data) => {
@@ -5223,15 +5263,17 @@ Hooks.on("renderChatMessage", (message, html, data) => {
     $html.off("click.notDiceChatAttackMode", ".not-dice-chat-disadvantage");
     $html.off("click.notDiceChatAttackMode", ".not-dice-chat-advantage");
 
-    $html.on("click.notDiceChatAttackMode", ".not-dice-chat-disadvantage", async (ev) => {
-        ev.preventDefault();
-        await notDiceApplyChatAttackMode(message, "disadvantage");
-    });
+    if (!rootEl.querySelector('.not-dice-chat-attack-mode[data-not-dice-bound="1"]')) {
+        $html.on("click.notDiceChatAttackMode", ".not-dice-chat-disadvantage", async (ev) => {
+            ev.preventDefault();
+            await notDiceApplyChatAttackMode(message, "disadvantage");
+        });
 
-    $html.on("click.notDiceChatAttackMode", ".not-dice-chat-advantage", async (ev) => {
-        ev.preventDefault();
-        await notDiceApplyChatAttackMode(message, "advantage");
-    });
+        $html.on("click.notDiceChatAttackMode", ".not-dice-chat-advantage", async (ev) => {
+            ev.preventDefault();
+            await notDiceApplyChatAttackMode(message, "advantage");
+        });
+    }
 
 
     $html.find(".not-dice-topple-save").click(async (ev) => {
@@ -5796,6 +5838,153 @@ Hooks.on("dnd5e.preUseActivity", (activity, usageConfig, dialogConfig, messageCo
 Hooks.on("dnd5e.preUseItem", (item, config, options) => {
     if (config) {
         config.destroy = false;
+    }
+});
+
+const notDiceIsAnimaterSyncEnabled = () => {
+    if (!game.modules?.get("animater")?.active) return false;
+    return !game.settings?.settings?.has?.("not-dice.syncAnimaterOnDamage")
+        || game.settings.get("not-dice", "syncAnimaterOnDamage");
+};
+
+const notDiceExtractAnimaterRecipeId = (recipe) => {
+    if (!recipe) return null;
+    if (typeof recipe === "string") return recipe;
+    return recipe.id || recipe.key || recipe.slug || recipe.recipeId || recipe.name || null;
+};
+
+const notDicePlayAnimaterOnDamage = async ({ item, attackerToken = null, attackerActor = null, targets = [], attackRollMessageId = null } = {}) => {
+    if (!notDiceIsAnimaterSyncEnabled() || !item) return;
+    const animaterApi = game.modules?.get("animater")?.api;
+    if (!animaterApi || typeof animaterApi.play !== "function") return;
+
+    const source = attackerToken
+        || canvas?.tokens?.controlled?.find(t => t.actor?.id === attackerActor?.id)
+        || canvas?.tokens?.placeables?.find(t => t.actor?.id === attackerActor?.id)
+        || canvas?.tokens?.controlled?.[0]
+        || null;
+    const validTargets = (Array.isArray(targets) ? targets : []).filter(Boolean);
+
+    const pendingMap = globalThis._notDicePendingAnimater;
+    let pendingEntry = null;
+    if (pendingMap instanceof Map) {
+        if (item.uuid && pendingMap.has(item.uuid)) {
+            pendingEntry = pendingMap.get(item.uuid);
+            pendingMap.delete(item.uuid);
+        } else if (item.name && pendingMap.has(`name:${item.name}`)) {
+            pendingEntry = pendingMap.get(`name:${item.name}`);
+            pendingMap.delete(`name:${item.name}`);
+        }
+    }
+
+    const candidates = [];
+    const addCandidate = (val) => {
+        if (!val) return;
+        if (typeof val === "object" || typeof val === "string") {
+            if (!candidates.includes(val)) candidates.push(val);
+        }
+    };
+
+    // 1. Receta exacta capturada en animater.preDispatch durante el ataque
+    if (pendingEntry?.recipe) {
+        addCandidate(pendingEntry.recipe);
+    }
+
+    // 2. Resolver receta mediante la API oficial de Animater (objeto { type, item, actor } o mensaje)
+    if (typeof animaterApi.resolve === "function") {
+        for (const evType of ["attack", "damage", "use"]) {
+            try {
+                const resolved = animaterApi.resolve({ type: evType, item, actor: item.actor || attackerActor });
+                if (resolved) addCandidate(resolved);
+            } catch (_) { /* ignore */ }
+        }
+        const attackMsg = attackRollMessageId ? game.messages?.get(attackRollMessageId) : null;
+        if (attackMsg) {
+            try {
+                const resolved = animaterApi.resolve(attackMsg);
+                if (resolved) addCandidate(resolved);
+            } catch (_) { /* ignore */ }
+        }
+        try {
+            const resolved = animaterApi.resolve(item);
+            if (resolved) addCandidate(resolved);
+        } catch (_) { /* ignore */ }
+    }
+
+    // 3. Fallback por identificador de arma / nombre
+    const baseItem = item.system?.type?.baseItem || item.system?.baseItem || "";
+    if (baseItem) {
+        addCandidate(`attack:${String(baseItem).toLowerCase()}`);
+        addCandidate(String(baseItem).toLowerCase());
+    }
+    if (item.name) {
+        const slug = String(item.name).trim().toLowerCase().replace(/\s+/g, "-");
+        addCandidate(`attack:${slug}`);
+        addCandidate(slug);
+        addCandidate(item.name);
+    }
+
+    try {
+        globalThis._notDiceAllowAnimaterPlay = true;
+        let lastErr = null;
+        for (const recipeOrId of candidates) {
+            try {
+                await animaterApi.play(recipeOrId, {
+                    source,
+                    targets: validTargets,
+                    item,
+                    actor: item.actor || attackerActor,
+                    weaponMode: pendingEntry?.event?.weaponMode
+                });
+                return;
+            } catch (err) {
+                lastErr = err;
+                const msg = String(err?.message || err || "");
+                if (!msg.includes("Unknown Animater recipe")) {
+                    throw err;
+                }
+            }
+        }
+        if (lastErr) {
+            (globalThis.notDiceLogger || console).debug("Animater: no se encontró receta para el ataque", { item: item.name, candidates, error: lastErr.message });
+        }
+    } catch (err) {
+        (globalThis.notDiceLogger || console).warn("Error al reproducir animación de Animater al aplicar daño", err);
+    } finally {
+        globalThis._notDiceAllowAnimaterPlay = false;
+    }
+};
+
+Hooks.on("animater.preDispatch", (event, recipe) => {
+    if (globalThis._notDiceAllowAnimaterPlay) return;
+    if (!notDiceIsAnimaterSyncEnabled()) return;
+
+    const msg = event?.message || (event?.messageId ? game.messages?.get(event.messageId) : null);
+    const isNotDiceAttackMsg = !!msg?.getFlag?.("not-dice", "attackRoll");
+    const eventActivity = event?.activity || event?.subject || null;
+    let eventItem = event?.item || eventActivity?.item || null;
+    if (!eventItem && msg?.flags?.dnd5e?.item?.uuid && typeof fromUuidSync === "function") {
+        try { eventItem = fromUuidSync(msg.flags.dnd5e.item.uuid); } catch (_) { /* ignore */ }
+    }
+
+    const isAttackActivity = event?.type === "attack"
+        || event?.action === "attack"
+        || eventActivity?.type === "attack"
+        || msg?.flags?.dnd5e?.roll?.type === "attack"
+        || msg?.flags?.dnd5e?.activity?.type === "attack";
+    const hasAttackActivity = !!eventItem?.system?.activities?.some?.(a => a.type === "attack");
+    const isUseCardWithAttack = (event?.type === "use" || event?.type === "item" || !!msg?.flags?.dnd5e?.activity)
+        && (isAttackActivity || hasAttackActivity);
+
+    if (isNotDiceAttackMsg || isAttackActivity || isUseCardWithAttack) {
+        if (recipe) {
+            globalThis._notDicePendingAnimater = globalThis._notDicePendingAnimater || new Map();
+            const entry = { recipe, event, timestamp: Date.now() };
+            if (eventItem?.uuid) globalThis._notDicePendingAnimater.set(eventItem.uuid, entry);
+            if (eventItem?.name) globalThis._notDicePendingAnimater.set(`name:${eventItem.name}`, entry);
+        }
+        (globalThis.notDiceLogger || console).debug("Animater preDispatch: animación diferida hasta aplicar daño.", { event, recipe });
+        return false;
     }
 });
 

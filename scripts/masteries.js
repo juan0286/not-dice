@@ -12,27 +12,25 @@ globalThis.notDiceMasteries = {
         const masteryId = item.system?.mastery;
         if (!masteryId) return null;
 
-        // Si se proporciona el actor, comprobar si tiene la maestría de este arma
-        if (actor) {
-            // Para personajes jugadores (PCs), comprobamos estrictamente sus rasgos de maestría de armas.
-            // Los NPCs por defecto tienen acceso si el arma lo tiene configurado.
-            if (actor.type === "character") {
-                const baseItem = item.system?.type?.baseItem || item.system?.baseItem;
-                if (!baseItem) return null;
+        // Las maestrías de armas son exclusivas de Personajes Jugadores (PCs).
+        // Si el atacante no es un personaje jugador ("character"), no se evalúan maestrías.
+        const targetActor = actor || item?.actor || null;
+        if (!targetActor || targetActor.type !== "character") return null;
 
-                const masteryTraits = actor.system?.traits?.weaponProf?.mastery?.value;
-                let hasMastery = false;
-                if (masteryTraits instanceof Set) {
-                    hasMastery = masteryTraits.has(baseItem);
-                } else if (Array.isArray(masteryTraits)) {
-                    hasMastery = masteryTraits.includes(baseItem);
-                } else if (masteryTraits && typeof masteryTraits === "object") {
-                    hasMastery = !!masteryTraits[baseItem];
-                }
+        const baseItem = item.system?.type?.baseItem || item.system?.baseItem;
+        if (!baseItem) return null;
 
-                if (!hasMastery) return null;
-            }
+        const masteryTraits = targetActor.system?.traits?.weaponProf?.mastery?.value;
+        let hasMastery = false;
+        if (masteryTraits instanceof Set) {
+            hasMastery = masteryTraits.has(baseItem);
+        } else if (Array.isArray(masteryTraits)) {
+            hasMastery = masteryTraits.includes(baseItem);
+        } else if (masteryTraits && typeof masteryTraits === "object") {
+            hasMastery = !!masteryTraits[baseItem];
         }
+
+        if (!hasMastery) return null;
 
         return {
             id: masteryId,

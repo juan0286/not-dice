@@ -1,5 +1,17 @@
 # Not Dice - Notas de la Versión
 
+## 🚀 Actualización v2.14.8
+
+### ✨ Novedades y Mejoras
+* **Sincronización con Animater al Aplicar Daño**: Integración oficial con el módulo *Animater* mediante `animater.preDispatch` y `animater.api.play/resolve` para diferir la animación de los ataques hasta el momento en que el GM aplica el daño (en lugar de dispararse al lanzar el ataque). *(Configurable vía `syncAnimaterOnDamage`)*.
+* **Dado Mínimo para Impactar**: Cuando la tirada simultánea está desactivada (`enableSimultaneousRoll`), junto a la `CA` de cada objetivo se muestra automáticamente el valor mínimo de `d20` necesario para superar su CA según el bono de ataque.
+
+### 🐛 Correcciones
+* **Ventaja / Desventaja desde el Chat**: Se evitó el doble registro de eventos entre `renderChatMessageHTML` y `renderChatMessage` junto con un bloqueo de concurrencia para que al pulsar **Ventaja** o **Desventaja** en el chat se lance un único `d20` extra en lugar de dos.
+* **Maestrías de Armas Exclusivas de PJs**: Se restringió `getActiveMastery` para que las maestrías de armas solo se evalúen en Personajes Jugadores (`character`), evitando que NPCs o monstruos activen maestrías al atacar con armas que las tengan configuradas.
+
+---
+
 ## 🚀 Actualización v2.14.7
 
 Esta versión incorpora soporte para efectos y estados en actividades de ataque, persistencia de la posición en pantalla del diálogo de resolución, flujo de envío de curación del jugador al GM y nuevos ajustes de personalización.

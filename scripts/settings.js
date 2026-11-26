@@ -108,6 +108,15 @@ Hooks.once("init", () => {
         default: true
     });
 
+    game.settings.register("not-dice", "syncAnimaterOnDamage", {
+        name: "Animater: Animar al Aplicar Daño",
+        hint: "Si está activo y usas el módulo Animater, retrasa la animación de los ataques hasta que se aplique el daño en lugar de reproducirla al lanzar el ataque.",
+        scope: "client",
+        config: true,
+        type: Boolean,
+        default: true
+    });
+
     game.settings.register("not-dice", "ignoreAttackDelayForGM", {
         name: "Ignorar delay para GM",
         hint: "Si está activo, el GM no tendrá tiempo de espera ni límite de cadencia para lanzar ataques consecutivos.",
