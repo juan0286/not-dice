@@ -2398,6 +2398,13 @@ Hooks.once("ready", () => {
                     attackBonusForMinDie = parsedToHit;
                 }
             }
+            const attackerActor = item?.actor || actor;
+            const attackerName = attackerActor?.name || "";
+            const attackerToken = canvas?.tokens?.controlled?.find(t => t.actor?.id === attackerActor?.id)
+                || canvas?.tokens?.placeables?.find(t => t.actor?.id === attackerActor?.id)
+                || (attackerActor?.token ? attackerActor.token.object : null)
+                || null;
+            const targetEffectiveAcMap = new Map();
             let targetHtml = "";
 
             if (targets.length > 0) {
@@ -2426,7 +2433,18 @@ Hooks.once("ready", () => {
                     const di = getLabels(traits.di?.value);
                     const dv = getLabels(traits.dv?.value);
                     const rawAc = t.actor?.system?.attributes?.ac?.value;
-                    const ac = typeof rawAc === "number" ? rawAc : (Number(rawAc) || undefined);
+                    const baseAc = typeof rawAc === "number" ? rawAc : (Number(rawAc) || undefined);
+                    const coverInfo = (isAttackRollContext && typeof notDiceGetLevelsAutoCoverBonus === "function")
+                        ? notDiceGetLevelsAutoCoverBonus(attackerToken, t)
+                        : null;
+                    const acBonusFromCover = (coverInfo && !coverInfo.alreadyApplied) ? (coverInfo.acBonus || 0) : 0;
+                    const ac = baseAc !== undefined ? baseAc + acBonusFromCover : undefined;
+                    if (ac !== undefined) targetEffectiveAcMap.set(t.id, ac);
+                    const acTitle = (coverInfo && coverInfo.acBonus > 0)
+                        ? (coverInfo.alreadyApplied
+                            ? `Clase de Armadura (incluye +${coverInfo.acBonus} por ${coverInfo.shortLabel})`
+                            : `Clase de Armadura: ${baseAc} base + ${coverInfo.acBonus} (${coverInfo.shortLabel})`)
+                        : "Clase de Armadura";
                     let minDieBadgeHtml = "";
                     if (ac !== undefined && Number.isFinite(ac) && attackBonusForMinDie !== null) {
                         const rawMinDie = ac - attackBonusForMinDie + 1;
@@ -2456,6 +2474,12 @@ Hooks.once("ready", () => {
                         return i.type === "feat" && (n.includes("heavy armor master") || n.includes("maestro en armadura pesada") || n.includes("maestro de armadura pesada"));
                     });
                     if (hasHAM) badges.push(`<span style="display:inline-block; font-size:0.75em; background:rgba(106,27,154,0.15); color:#ba68c8; padding:2px 6px; border-radius:8px; border:1px solid rgba(106,27,154,0.3); font-weight:bold;"><i class="fas fa-chess-rook"></i> Armadura Pesada (-Prof)</span>`);
+                    if (coverInfo) {
+                        const coverColor = coverInfo.isTotalCover ? "#ff5252" : "#ffb300";
+                        const coverBg = coverInfo.isTotalCover ? "rgba(197,34,31,0.15)" : "rgba(255,179,0,0.15)";
+                        const coverBorder = coverInfo.isTotalCover ? "rgba(197,34,31,0.35)" : "rgba(255,179,0,0.35)";
+                        badges.push(`<span style="display:inline-block; font-size:0.75em; background:${coverBg}; color:${coverColor}; padding:2px 6px; border-radius:8px; border:1px solid ${coverBorder}; font-weight:bold;"><i class="fas fa-shield-halved"></i> ${coverInfo.badgeLabel}</span>`);
+                    }
 
                     const notDiceStatusES = globalThis.notDiceConstants.statusES;
                     const activeStatuses = t.actor?.statuses ?? new Set();
@@ -2471,7 +2495,7 @@ Hooks.once("ready", () => {
                             ${tokenImgHtml}
                             <div style="display:flex; flex-direction:column; gap:4px; min-width:0; flex:1;">
                                 <span style="font-weight:bold; font-size:1.1em; color:inherit; line-height:1.1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${t.name}">${t.name}</span>
-                                ${ac !== undefined ? `<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;"><span style="font-size:1em; font-weight:bold; background:rgba(128,128,128,0.2); color:inherit; padding:2px 6px; border-radius:4px; border:1px solid var(--color-border-light-2, #ccc); box-shadow:0 1px 1px rgba(0,0,0,0.1);" title="Clase de Armadura">CA ${ac}</span>${minDieBadgeHtml}</div>` : ""}
+                                ${ac !== undefined ? `<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;"><span style="font-size:1em; font-weight:bold; background:rgba(128,128,128,0.2); color:inherit; padding:2px 6px; border-radius:4px; border:1px solid var(--color-border-light-2, #ccc); box-shadow:0 1px 1px rgba(0,0,0,0.1);" title="${acTitle}">CA ${ac}</span>${minDieBadgeHtml}</div>` : ""}
                             </div>
                         </div>
                         ${badges.length > 0 ? `
@@ -2491,12 +2515,6 @@ Hooks.once("ready", () => {
             let attackRollMessageId = null;
 
             const getActorEffects = globalThis.notDiceGetActorEffects;
-            const attackerActor = item?.actor || actor;
-            const attackerName = attackerActor?.name || "";
-            const attackerToken = canvas?.tokens?.controlled?.find(t => t.actor?.id === attackerActor?.id)
-                || canvas?.tokens?.placeables?.find(t => t.actor?.id === attackerActor?.id)
-                || (attackerActor?.token ? attackerActor.token.object : null)
-                || null;
             const primaryTargetToken = targets[0] || null;
             const primaryTargetActor = primaryTargetToken?.actor || null;
 
@@ -2520,7 +2538,10 @@ Hooks.once("ready", () => {
 
             const getAttackRollVisualState = (selectedD20, total) => {
                 const rawTargetAC = targets.length > 0 ? (targets[0].actor?.system?.attributes?.ac?.value ?? null) : null;
-                const targetAC = typeof rawTargetAC === "number" ? rawTargetAC : (Number(rawTargetAC) || null);
+                const parsedBaseAC = typeof rawTargetAC === "number" ? rawTargetAC : (Number(rawTargetAC) || null);
+                const targetAC = (targets.length > 0 && targetEffectiveAcMap.has(targets[0].id))
+                    ? targetEffectiveAcMap.get(targets[0].id)
+                    : parsedBaseAC;
                 if (selectedD20 === 1) return { bg: "rgba(197,34,31,0.1)", border: "rgba(197,34,31,0.4)", text: "#ff5252" };
                 if (selectedD20 === 20) return { bg: "rgba(19,115,51,0.1)", border: "rgba(19,115,51,0.4)", text: "#4caf50" };
                 if (targetAC !== null && total >= targetAC) return { bg: "rgba(19,115,51,0.1)", border: "rgba(19,115,51,0.4)", text: "#4caf50" };
@@ -3014,7 +3035,8 @@ Hooks.once("ready", () => {
                 const hitIds = [];
                 for (const target of targets) {
                     const rawTargetAC = target.actor?.system?.attributes?.ac?.value;
-                    const targetAC = typeof rawTargetAC === "number" ? rawTargetAC : (Number(rawTargetAC) || null);
+                    const parsedBaseAC = typeof rawTargetAC === "number" ? rawTargetAC : (Number(rawTargetAC) || null);
+                    const targetAC = targetEffectiveAcMap.has(target.id) ? targetEffectiveAcMap.get(target.id) : parsedBaseAC;
 
                     if (selectedD20 === 1) continue;
                     if (selectedD20 === 20) {
@@ -5840,6 +5862,60 @@ Hooks.on("dnd5e.preUseItem", (item, config, options) => {
         config.destroy = false;
     }
 });
+
+const notDiceGetLevelsAutoCoverBonus = (attackerToken, targetToken) => {
+    const autoCoverMod = game.modules?.get("levelsautocover");
+    if (!autoCoverMod?.active || !attackerToken || !targetToken || attackerToken.id === targetToken.id) {
+        return null;
+    }
+
+    try {
+        let result = null;
+        if (typeof autoCoverMod.api?.computeCover === "function") {
+            result = autoCoverMod.api.computeCover(attackerToken, targetToken);
+        } else if (typeof globalThis.AutoCover?.calculateCover === "function") {
+            result = globalThis.AutoCover.calculateCover(attackerToken, targetToken, { apiMode: true })?.result || null;
+        }
+
+        const tierId = result?.tier?.id;
+        if (!tierId || tierId === "none") return null;
+
+        const statuses = targetToken.actor?.statuses;
+        if (tierId === "half") {
+            return {
+                tierId,
+                acBonus: 2,
+                isTotalCover: false,
+                alreadyApplied: !!statuses?.has?.("coverHalf"),
+                shortLabel: "Cobertura Media",
+                badgeLabel: "Cobertura Media (+2 CA)"
+            };
+        }
+        if (tierId === "threeQuarters") {
+            return {
+                tierId,
+                acBonus: 5,
+                isTotalCover: false,
+                alreadyApplied: !!statuses?.has?.("coverThreeQuarters"),
+                shortLabel: "Cobertura 3/4",
+                badgeLabel: "Cobertura 3/4 (+5 CA)"
+            };
+        }
+        if (tierId === "total") {
+            return {
+                tierId,
+                acBonus: 0,
+                isTotalCover: true,
+                alreadyApplied: !!statuses?.has?.("coverTotal"),
+                shortLabel: "Cobertura Total",
+                badgeLabel: "Cobertura Total"
+            };
+        }
+    } catch (err) {
+        (globalThis.notDiceLogger || console).debug("LevelsAutoCover: error al calcular cobertura", err);
+    }
+    return null;
+};
 
 const notDiceIsAnimaterSyncEnabled = () => {
     if (!game.modules?.get("animater")?.active) return false;

@@ -1,5 +1,12 @@
 # Not Dice - Notas de la Versión
 
+## 🚀 Actualización v2.14.9
+
+### ✨ Novedades y Mejoras
+* **Integración con Levels Auto Cover (`levelsautocover`)**: Detección automática de cobertura (Media `+2 CA`, 3/4 `+5 CA` y Total) entre el token atacante y cada objetivo durante ataques, mostrando el badge de cobertura, sumando el bono correspondiente a la `CA` efectiva (sin duplicar si el estado ya está aplicado) y actualizando el cálculo de dado mínimo y detección de impacto.
+
+---
+
 ## 🚀 Actualización v2.14.8
 
 ### ✨ Novedades y Mejoras
