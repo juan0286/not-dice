@@ -6100,5 +6100,316 @@ Hooks.on("preDeleteItem", (item, options, userId) => {
     };
 })();
 
+// ============================================================
+// Ataque Rápido al Apuntar (Hover 2s sobre token hostil)
+// ============================================================
+(() => {
+    let hoverTimer = null;
+    let hideGraceTimer = null;
+    let activeTargetId = null;
+    let overlayEl = null;
+
+    const clearQuickAttackHover = () => {
+        if (hoverTimer) {
+            clearTimeout(hoverTimer);
+            hoverTimer = null;
+        }
+        if (hideGraceTimer) {
+            clearTimeout(hideGraceTimer);
+            hideGraceTimer = null;
+        }
+        activeTargetId = null;
+        if (overlayEl && overlayEl.parentNode) {
+            overlayEl.parentNode.removeChild(overlayEl);
+        }
+        overlayEl = null;
+    };
+
+    const collectQuickAttackEntries = (actor) => {
+        if (!actor) return [];
+        const entriesMap = new Map();
+
+        const addEntry = (item, { equipped = false, favorite = false, activity = null } = {}) => {
+            if (!item) return;
+            const key = activity ? `${item.id}:${activity.id}` : `${item.id}`;
+            if (entriesMap.has(key)) {
+                const existing = entriesMap.get(key);
+                if (equipped) existing.equipped = true;
+                if (favorite) existing.favorite = true;
+                return;
+            }
+            entriesMap.set(key, {
+                key,
+                item,
+                activity,
+                name: activity ? `${item.name} (${activity.name})` : item.name,
+                img: activity?.img || item.img || "icons/svg/sword.svg",
+                toHit: item.labels?.toHit || "",
+                equipped,
+                favorite
+            });
+        };
+
+        // 1. Armas equipadas
+        for (const item of actor.items || []) {
+            if (item.type === "weapon" && item.system?.equipped === true) {
+                addEntry(item, { equipped: true });
+            }
+        }
+
+        // 2. Favoritos del actor (armas, objetos, conjuros, rasgos)
+        const favorites = Array.isArray(actor.system?.favorites) ? [...actor.system.favorites] : [];
+        favorites.sort((a, b) => (Number(a?.sort) || 0) - (Number(b?.sort) || 0));
+
+        for (const fav of favorites) {
+            const rawId = String(fav?.id || "");
+            if (!rawId) continue;
+
+            const actMatch = rawId.match(/\.Item\.([^.]+)\.Activity\.([^.]+)$/);
+            if (actMatch) {
+                const favItem = actor.items?.get(actMatch[1]);
+                const favAct = favItem?.system?.activities?.get?.(actMatch[2])
+                    || favItem?.system?.activities?.find?.(a => a.id === actMatch[2])
+                    || null;
+                if (favItem) {
+                    addEntry(favItem, {
+                        equipped: favItem.type === "weapon" && favItem.system?.equipped === true,
+                        favorite: true,
+                        activity: favAct
+                    });
+                }
+                continue;
+            }
+
+            if (fav?.type === "item" || rawId.includes(".Item.")) {
+                const itemId = rawId.startsWith(".Item.") ? rawId.slice(6) : rawId.split(".").pop();
+                const favItem = actor.items?.get(itemId);
+                if (favItem) {
+                    addEntry(favItem, {
+                        equipped: favItem.type === "weapon" && favItem.system?.equipped === true,
+                        favorite: true
+                    });
+                }
+            }
+        }
+
+        return Array.from(entriesMap.values());
+    };
+
+    const openQuickAttackSelectorDialog = async (attackerToken, targetToken) => {
+        const actor = attackerToken?.actor;
+        if (!actor) return;
+
+        const entries = collectQuickAttackEntries(actor);
+        if (entries.length === 0) {
+            ui.notifications?.warn(`Not Dice | ${actor.name} no tiene armas equipadas ni objetos marcados como favoritos.`);
+            return;
+        }
+
+        const cardsHtml = entries.map((entry, idx) => {
+            const tags = [];
+            if (entry.equipped) tags.push(`<span style="color:#4caf50;">Equipada</span>`);
+            if (entry.favorite) tags.push(`<span style="color:#ffca28;">★ Favorito</span>`);
+            if (entry.toHit) tags.push(`<span style="color:#90caf9;">${entry.toHit}</span>`);
+            const subtitle = tags.join(" · ");
+
+            return `
+                <button type="button" class="not-dice-quick-attack-card" data-entry-idx="${idx}" style="width:126px; height:146px; border:2px solid var(--color-border-light-2, #aaa); border-radius:10px; cursor:pointer; background-color:rgba(20,20,24,0.85); background-image:url('${entry.img}'); background-size:cover; background-position:center; position:relative; overflow:hidden; transition:transform 0.18s, border-color 0.18s, box-shadow 0.18s; box-shadow:0 4px 8px rgba(0,0,0,0.25); padding:0; outline:none; flex-shrink:0;">
+                    <div style="position:absolute; bottom:0; left:0; right:0; background:rgba(0,0,0,0.82); color:#fff; padding:7px 6px; font-weight:bold; font-size:0.86em; line-height:1.2; text-shadow:1px 1px 2px #000; border-top:1px solid rgba(255,255,255,0.15);">
+                        <div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${entry.name}">${entry.name}</div>
+                        ${subtitle ? `<div style="font-size:0.8em; font-weight:bold; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${subtitle}</div>` : ""}
+                    </div>
+                </button>
+            `;
+        }).join("");
+
+        const dialogContent = `
+            <div style="text-align:center; padding:8px 4px; font-family:inherit;">
+                <h3 style="margin:0 0 12px 0; font-size:1.1em; border-bottom:1px solid rgba(128,128,128,0.25); padding-bottom:8px; color:inherit; font-weight:bold;">
+                    Atacar a <span style="color:#ff5252;">${targetToken?.name || "Objetivo"}</span> con ${actor.name}
+                </h3>
+                <div style="display:flex; justify-content:center; flex-wrap:wrap; gap:12px; padding:4px 0; max-height:340px; overflow-y:auto;">
+                    ${cardsHtml}
+                </div>
+            </div>
+            <style>
+                .not-dice-quick-attack-card:hover {
+                    transform: scale(1.05);
+                    border-color: #ff5252 !important;
+                    box-shadow: 0 6px 14px rgba(255, 82, 82, 0.4) !important;
+                }
+                .dialog-buttons, nav.dialog-buttons, footer.dialog-buttons {
+                    display: none !important;
+                }
+            </style>
+        `;
+
+        const DialogV2 = foundry?.applications?.api?.DialogV2;
+        let dialogApp = null;
+
+        const bindEvents = (htmlElement) => {
+            htmlElement.querySelectorAll(".not-dice-quick-attack-card").forEach(btn => {
+                btn.addEventListener("click", async (ev) => {
+                    ev.preventDefault();
+                    const idx = Number(btn.dataset.entryIdx);
+                    const chosen = entries[idx];
+                    if (dialogApp && typeof dialogApp.close === "function") {
+                        await dialogApp.close();
+                    }
+                    if (!chosen) return;
+                    try {
+                        if (chosen.activity && typeof chosen.activity.use === "function") {
+                            await chosen.activity.use({ event: ev });
+                        } else if (typeof chosen.item.use === "function") {
+                            await chosen.item.use({ event: ev });
+                        }
+                    } catch (err) {
+                        (globalThis.notDiceLogger || console).error("Quick Attack Hover: error al iniciar ataque", err);
+                    }
+                });
+            });
+        };
+
+        const dialogWidth = Math.min(580, Math.max(320, entries.length * 142 + 40));
+        if (DialogV2) {
+            dialogApp = new DialogV2({
+                window: { title: "Ataque Rápido" },
+                content: dialogContent,
+                position: { width: dialogWidth },
+                buttons: [{ action: "cancel", label: "Cancelar" }]
+            });
+            await dialogApp.render(true);
+            bindEvents(dialogApp.element);
+        } else {
+            dialogApp = new Dialog({
+                title: "Ataque Rápido",
+                content: dialogContent,
+                buttons: {},
+                render: (html) => bindEvents(html[0] || html)
+            }, { width: dialogWidth });
+            dialogApp.render(true);
+        }
+    };
+
+    const showQuickAttackOverlay = (attackerToken, targetToken) => {
+        clearQuickAttackHover();
+        if (!canvas?.stage || !canvas?.app?.view || !targetToken) return;
+
+        const center = targetToken.center || targetToken.getCenterPoint?.();
+        if (!center) return;
+
+        const screenPoint = canvas.stage.worldTransform.apply(center);
+        const viewRect = canvas.app.view.getBoundingClientRect();
+        const clientX = viewRect.left + screenPoint.x;
+        const clientY = viewRect.top + screenPoint.y;
+
+        activeTargetId = targetToken.id;
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "not-dice-quick-attack-hover-btn";
+        btn.title = `Atacar a ${targetToken.name}`;
+        btn.style.cssText = [
+            "position:fixed",
+            `left:${Math.round(clientX)}px`,
+            `top:${Math.round(clientY)}px`,
+            "transform:translate(-50%, -50%)",
+            "z-index:90",
+            "width:46px",
+            "height:46px",
+            "border-radius:50%",
+            "border:2px solid #ff5252",
+            "background:radial-gradient(circle, rgba(197,34,31,0.92) 0%, rgba(110,15,15,0.95) 100%)",
+            "box-shadow:0 0 14px rgba(255,82,82,0.85), 0 3px 8px rgba(0,0,0,0.6)",
+            "cursor:pointer",
+            "display:flex",
+            "align-items:center",
+            "justify-content:center",
+            "padding:6px",
+            "transition:transform 0.15s ease, box-shadow 0.15s ease"
+        ].join(";");
+        btn.innerHTML = `<img src="icons/svg/sword.svg" alt="Atacar" style="width:28px; height:28px; border:none; filter:drop-shadow(0 1px 2px #000); pointer-events:none;" />`;
+
+        btn.addEventListener("mouseenter", () => {
+            if (hideGraceTimer) {
+                clearTimeout(hideGraceTimer);
+                hideGraceTimer = null;
+            }
+            btn.style.transform = "translate(-50%, -50%) scale(1.12)";
+        });
+        btn.addEventListener("mouseleave", () => {
+            btn.style.transform = "translate(-50%, -50%)";
+            hideGraceTimer = setTimeout(() => {
+                if (!targetToken.hover) clearQuickAttackHover();
+            }, 220);
+        });
+        btn.addEventListener("click", async (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            clearQuickAttackHover();
+            if (typeof targetToken.setTarget === "function") {
+                targetToken.setTarget(true, { user: game.user, releaseOthers: true, groupSelection: false });
+            }
+            await openQuickAttackSelectorDialog(attackerToken, targetToken);
+        });
+
+        document.body.appendChild(btn);
+        overlayEl = btn;
+    };
+
+    Hooks.on("hoverToken", (token, hovered) => {
+        const isEnabled = game.settings?.settings?.has?.("not-dice.enableQuickAttackHover")
+            && game.settings.get("not-dice", "enableQuickAttackHover");
+        if (!isEnabled) {
+            clearQuickAttackHover();
+            return;
+        }
+
+        if (hovered) {
+            if (hoverTimer) {
+                clearTimeout(hoverTimer);
+                hoverTimer = null;
+            }
+            if (hideGraceTimer) {
+                clearTimeout(hideGraceTimer);
+                hideGraceTimer = null;
+            }
+
+            const attackerToken = canvas.tokens?.controlled?.[0];
+            if (!attackerToken || !attackerToken.actor || !attackerToken.isOwner) return;
+            if (attackerToken.id === token.id) return;
+            if (token.document?.disposition !== CONST.TOKEN_DISPOSITIONS.HOSTILE) return;
+
+            hoverTimer = setTimeout(() => {
+                hoverTimer = null;
+                const stillEnabled = game.settings?.settings?.has?.("not-dice.enableQuickAttackHover")
+                    && game.settings.get("not-dice", "enableQuickAttackHover");
+                const currentAttacker = canvas.tokens?.controlled?.[0];
+                if (!stillEnabled || !token.hover || !currentAttacker || currentAttacker.id === token.id) return;
+                showQuickAttackOverlay(currentAttacker, token);
+            }, 2000);
+        } else {
+            if (hoverTimer) {
+                clearTimeout(hoverTimer);
+                hoverTimer = null;
+            }
+            if (activeTargetId === token.id && overlayEl) {
+                hideGraceTimer = setTimeout(() => {
+                    if (overlayEl && !overlayEl.matches(":hover")) {
+                        clearQuickAttackHover();
+                    }
+                }, 250);
+            }
+        }
+    });
+
+    Hooks.on("canvasPan", clearQuickAttackHover);
+    Hooks.on("canvasReady", clearQuickAttackHover);
+    Hooks.on("controlToken", clearQuickAttackHover);
+    Hooks.on("deleteToken", (tokenDoc) => {
+        if (activeTargetId && tokenDoc?.id === activeTargetId) clearQuickAttackHover();
+    });
+})();
+
 
 

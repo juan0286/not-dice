@@ -1,5 +1,12 @@
 # Not Dice - Notas de la Versión
 
+## 🚀 Actualización v2.14.10
+
+### ✨ Novedades y Mejoras
+* **Ataque Rápido al Apuntar (Hover)**: Nueva opción configurable (`enableQuickAttackHover`, desactivada por defecto). Al tener seleccionado un token propio y mantener el cursor 2 segundos sobre un token hostil, muestra un ícono clickeable sobre él que lo marca como objetivo y abre un selector visual con las armas equipadas y favoritos del personaje para lanzar el ataque directamente.
+
+---
+
 ## 🚀 Actualización v2.14.9
 
 ### ✨ Novedades y Mejoras

@@ -117,6 +117,15 @@ Hooks.once("init", () => {
         default: true
     });
 
+    game.settings.register("not-dice", "enableQuickAttackHover", {
+        name: "Ataque Rápido al Apuntar (Hover)",
+        hint: "Si está activo, al tener seleccionado un token propio y mantener el puntero 2 segundos sobre un token hostil, aparece un ícono clickeable para marcarlo como objetivo y elegir un arma equipada o favorito para atacar.",
+        scope: "client",
+        config: true,
+        type: Boolean,
+        default: false
+    });
+
     game.settings.register("not-dice", "ignoreAttackDelayForGM", {
         name: "Ignorar delay para GM",
         hint: "Si está activo, el GM no tendrá tiempo de espera ni límite de cadencia para lanzar ataques consecutivos.",
